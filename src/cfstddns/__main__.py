@@ -7,7 +7,7 @@ import asyncio
 import signal
 
 import httpx
-from apscheduler.schedulers.background import BackgroundScheduler  # type: ignore[import-untyped]
+from apscheduler.schedulers.asyncio import AsyncIOScheduler  # type: ignore[import-untyped]
 from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
 from loguru import logger
 
@@ -29,14 +29,11 @@ async def main() -> None:
 
         # 若配置了 Cron 计划，启动 APScheduler 后台调度器
         if settings.cron_schedule:
-            scheduler = BackgroundScheduler()
+            scheduler = AsyncIOScheduler()
             trigger = CronTrigger.from_crontab(settings.cron_schedule)
 
-            # 使用 lambda 捕获 settings 和 http_client
-            scheduler.add_job(
-                lambda: asyncio.run(run_update_task(settings, http_client)),
-                trigger,
-            )
+            # AsyncIOScheduler 直接在当前事件循环中调度协程任务
+            scheduler.add_job(run_update_task, trigger, args=[settings, http_client])
             scheduler.start()
             logger.info("调度器已启动，Cron 计划: {}", settings.cron_schedule)
 
@@ -47,7 +44,7 @@ async def main() -> None:
                 loop.add_signal_handler(sig, stop_event.set)
 
             await stop_event.wait()
-            scheduler.shutdown()
+            scheduler.shutdown(wait=False)
             logger.info("调度器已关闭")
 
 

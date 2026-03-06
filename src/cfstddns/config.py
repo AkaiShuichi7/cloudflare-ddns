@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     cfst_colo: str | None = None
     """指定 Cloudflare 数据中心机场代码（仅 HTTPing 模式有效），如 IAD（阿什本）、LAX（洛杉矶）"""
 
+    cfst_disable_download: bool = False
+    """是否禁用下载测速（仅测延迟），对应 CloudflareSpeedTest 的 -dd 参数"""
+
+    cfst_ip_ranges: list[str] | None = None
+    """自定义 IP 段或 IP 列表，对应 -ip 参数，多个用逗号分隔（如 ["1.0.0.0/24", "1.1.1.0/24"]），为 None 时使用 -f ip.txt 文件"""
+
     @field_validator("cf_hostnames", mode="before")
     @classmethod
     def parse_hostnames(cls, value: Any) -> list[str]:

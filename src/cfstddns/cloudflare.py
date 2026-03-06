@@ -71,7 +71,7 @@ class CloudflareClient:
             return None
         except httpx.HTTPError as e:
             logger.error("查询 DNS 记录时网络异常：{}", e)
-            return None
+            raise
 
     async def update_dns_record(self, hostname: str, ip_address: str, record_type: str) -> bool:
         """更新或创建 DNS 记录。
@@ -96,8 +96,11 @@ class CloudflareClient:
             "proxied": False,
         }
 
-        existing = await self.get_dns_record(hostname, record_type)
-
+        try:
+            existing = await self.get_dns_record(hostname, record_type)
+        except httpx.HTTPError as e:
+            logger.error("获取 DNS 记录时网络异常，跳过更新 {}：{}", hostname, e)
+            return False
         try:
             if existing:
                 # 更新现有记录

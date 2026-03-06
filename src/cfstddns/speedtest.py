@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import platform
+import subprocess
 import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -137,57 +138,78 @@ async def run_speedtest(client: httpx.AsyncClient, settings: Settings) -> str | 
         result_file.unlink()
 
     # 构建命令行参数
-    args = [
-        str(tool_path),
-        "-f",
-        str(settings.data_dir / settings.ip_file_name),
-        "-o",
-        str(result_file),
-        "-p",
-        str(settings.cfst_download_count),
-        "-n",
-        str(settings.cfst_threads),
-        "-t",
-        str(settings.cfst_test_count),
-        "-sl",
-        str(settings.cfst_min_download_speed),
-        "-tl",
-        str(settings.cfst_max_latency),
-        "-tll",
-        str(settings.cfst_min_latency),
-        "-tlr",
-        str(settings.cfst_max_packet_loss),
-        "-dt",
-        str(settings.cfst_download_timeout),
-        "-tp",
-        str(settings.cfst_port),
-    ]
+    args = [str(tool_path)]
+    # 若指定了自定义 IP 段，则使用 -ip；否则保持 -f 文件输入逻辑
+    if settings.cfst_ip_ranges:
+        args.extend(["-ip", ",".join(settings.cfst_ip_ranges)])
+    else:
+        args.extend(["-f", str(settings.data_dir / settings.ip_file_name)])
+
+    args.extend(
+        [
+            "-o",
+            str(result_file),
+            "-dn",
+            str(settings.cfst_download_count),
+            "-n",
+            str(settings.cfst_threads),
+            "-t",
+            str(settings.cfst_test_count),
+            "-sl",
+            str(settings.cfst_min_download_speed),
+            "-tl",
+            str(settings.cfst_max_latency),
+            "-tll",
+            str(settings.cfst_min_latency),
+            "-tlr",
+            str(settings.cfst_max_packet_loss),
+            "-dt",
+            str(settings.cfst_download_timeout),
+            "-tp",
+            str(settings.cfst_port),
+        ]
+    )
     # 如果 cfst_url 不为空，添加 -url 参数
     if settings.cfst_url:
         args += ["-url", settings.cfst_url]
     # 设置了地区匹配则自动启用 HTTPing 模式
     if settings.cfst_colo:
         args += ["-httping", "-cfcolo", settings.cfst_colo]
+    # 禁用下载测速（仅测延迟）
+    if settings.cfst_disable_download:
+        args.append("-dd")
 
     logger.info("正在执行测速命令: {}", " ".join(args))
 
     try:
         process = await asyncio.create_subprocess_exec(
             *args,
-            stdout=None,
-            stderr=None,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         await process.wait()
 
-        if process.returncode == 0:
-            logger.info("测速完成")
-            return str(result_file)
-        else:
-            logger.error(
-                "测速失败，返回码: {}",
-                process.returncode,
-            )
+        if process.returncode != 0:
+            logger.warning("测速工具以非零退出码 {} 退出，跳过本次 DNS 更新", process.returncode)
             return None
+
+        if not result_file.exists():
+            logger.warning("result.csv 不存在，测速可能未产生结果，跳过本次 DNS 更新")
+            return None
+
+        with result_file.open("r", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            # 跳过表头并尝试读取第一行有效数据
+            next(reader, None)
+            first_row = next(reader, None)
+            if first_row is None:
+                logger.warning(
+                    "result.csv 无有效数据（可能没有 IP 满足测速条件），跳过本次 DNS 更新"
+                )
+                return None
+
+        logger.info("测速完成")
+        return str(result_file)
     except OSError as e:
         logger.error("执行测速工具时发生系统错误: {}", e)
         return None

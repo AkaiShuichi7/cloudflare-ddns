@@ -9,6 +9,51 @@ from loguru import logger
 from cfstddns.cloudflare import get_cloudflare_client
 from cfstddns.config import Settings
 from cfstddns.speedtest import get_top_ips, run_speedtest
+from pathlib import Path
+
+
+
+def _log_speedtest_summary(data_dir: Path, max_rows: int = 10) -> None:
+    """读取 result.csv 并以格式化表格输出测速结果摘要。
+    
+    若文件不存在或无有效数据，静默跳过表格输出。
+    
+    Args:
+        data_dir: 数据目录路径（包含 result.csv）
+        max_rows: 最多显示的行数，默认 10
+    """
+    import csv
+    
+    result_file = data_dir / "result.csv"
+    if not result_file.exists():
+        return
+    
+    try:
+        with open(result_file, "r", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)[:max_rows]
+        
+        if not rows:
+            return
+        
+        # 构建格式化表格
+        header = f"{'IP 地址':<18} {'延迟(ms)':<10} {'速度(MB/s)':<12} {'丢包率':<8} {'地区'}"
+        separator = "-" * len(header)
+        lines = [separator, header, separator]
+        
+        for row in rows:
+            ip = row.get("IP 地址", "").ljust(18)
+            latency = row.get("平均延迟", "").ljust(10)
+            speed = row.get("下载速度(MB/s)", "").ljust(12)
+            loss = row.get("丢包率", "").ljust(8)
+            colo = row.get("地区码", "")
+            lines.append(f"{ip} {latency} {speed} {loss} {colo}")
+        
+        lines.append(separator)
+        logger.info("测速结果摘要（前 {} 条）：\n{}", len(rows), "\n".join(lines))
+    
+    except Exception as e:
+        logger.warning("读取测速结果摘要失败：{}", e)
 
 
 async def run_update_task(settings: Settings, http_client: httpx.AsyncClient) -> None:
@@ -26,8 +71,11 @@ async def run_update_task(settings: Settings, http_client: httpx.AsyncClient) ->
     # 1. 执行测速
     result_path = await run_speedtest(http_client, settings)
     if result_path is None:
-        logger.error("测速失败，跳过本次 DNS 更新")
+        logger.warning("测速未产生结果，跳过本次 DNS 更新")
         return
+    
+    # 2. 打印测速结果摘要
+    _log_speedtest_summary(settings.data_dir)
 
     # 2. 获取最优 IP 列表（数量与主机名数量一致）
     ips = get_top_ips(settings.data_dir, count=len(settings.cf_hostnames))
