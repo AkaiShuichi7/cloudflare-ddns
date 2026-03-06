@@ -1,0 +1,38 @@
+# Python 字节码缓存
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# 构建产物
+dist/
+*.egg-info/
+.eggs/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 环境配置（仅忽略 .env，不忽略 .env.example）
+.env
+
+# IDE/编辑器配置
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 数据目录（CloudflareST 结果）
+data/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 项目管理文件（仅本地）
+.sisyphus/
+
+# 工具缓存
+.mypy_cache/
+.ruff_cache/

@@ -1,0 +1,32 @@
+# 虚拟环境（构建阶段会重新创建）
+.venv/
+
+# Python 缓存文件
+__pycache__/
+*.pyc
+*.pyo
+
+# 版本控制
+.git/
+.gitignore
+
+# 敏感配置（通过 volume 挂载，不打入镜像）
+.env
+
+# 文档文件
+*.md
+
+# CI/CD 配置
+.github/
+
+# 开发工具配置
+.pre-commit-config.yaml
+.ruff_cache/
+.mypy_cache/
+.python-version
+
+# 测试文件
+tests/
+
+# 运行时数据（通过 volume 挂载）
+data/

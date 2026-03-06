@@ -1,0 +1,19 @@
+# =============================================================================
+# @description Cloudflare DDNS Docker Compose 编排文件
+# @responsibility 定义服务运行配置，简化部署流程
+# =============================================================================
+
+version: "3.8"
+
+services:
+  cfstddns:
+    image: akaishuichiw/cloudflare-ddns:latest
+    container_name: cloudflare-ddns
+    restart: always
+    volumes:
+      # 挂载环境变量配置文件
+      - ./.env:/app/.env:ro
+      # 挂载数据持久化目录（IP 缓存等运行数据）
+      - ./data:/app/data
+    env_file:
+      - .env
