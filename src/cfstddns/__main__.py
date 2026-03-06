@@ -21,7 +21,7 @@ async def main() -> None:
     setup_logger()
     settings = Settings()  # type: ignore[call-arg]
 
-    async with httpx.AsyncClient() as http_client:
+    async with httpx.AsyncClient(timeout=30.0) as http_client:
         # 启动时立即执行一次（如果配置开启）
         if settings.run_on_startup:
             logger.info("启动时立即执行一次 DNS 更新任务")

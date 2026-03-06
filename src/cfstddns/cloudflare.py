@@ -3,6 +3,7 @@
 @responsibility 封装 Cloudflare API 调用，提供 DNS 记录的查询与更新功能
 """
 
+import asyncio
 import httpx
 from loguru import logger
 
@@ -44,34 +45,44 @@ class CloudflareClient:
         url = f"{BASE_URL}/zones/{self.zone_id}/dns_records"
         params = {"type": record_type, "name": hostname}
 
-        try:
-            response = await self.client.get(url, headers=self.headers, params=params)
-            response.raise_for_status()
-            data = response.json()
+        for attempt in range(3):
+            try:
+                response = await self.client.get(url, headers=self.headers, params=params)
+                response.raise_for_status()
+                data = response.json()
 
-            if data.get("success") and data.get("result"):
-                record = data["result"][0]
-                logger.debug(
-                    "查询到 {} 的 {} 记录：{}",
-                    hostname,
-                    record_type,
-                    record.get("content"),
+                if data.get("success") and data.get("result"):
+                    record = data["result"][0]
+                    logger.debug(
+                        "查询到 {} 的 {} 记录：{}",
+                        hostname,
+                        record_type,
+                        record.get("content"),
+                    )
+                    return record
+
+                logger.debug("未找到 {} 的 {} 记录", hostname, record_type)
+                return None
+
+            except httpx.HTTPStatusError as e:
+                logger.error(
+                    "查询 DNS 记录失败（HTTP {}）：{}",
+                    e.response.status_code,
+                    e.response.text,
                 )
-                return record
-
-            logger.debug("未找到 {} 的 {} 记录", hostname, record_type)
-            return None
-
-        except httpx.HTTPStatusError as e:
-            logger.error(
-                "查询 DNS 记录失败（HTTP {}）：{}",
-                e.response.status_code,
-                e.response.text,
-            )
-            return None
-        except httpx.HTTPError as e:
-            logger.error("查询 DNS 记录时网络异常：{}", e)
-            raise
+                return None
+            except httpx.HTTPError as e:
+                if attempt < 2:
+                    logger.warning(
+                        "查询 DNS 记录网络异常，1 秒后重试 ({}/3)：{!r}",
+                        attempt + 1,
+                        e,
+                    )
+                    await asyncio.sleep(1)
+                else:
+                    logger.error("查询 DNS 记录网络异常（最终失败）：{!r}", e)
+                    raise
+        return None
 
     async def update_dns_record(self, hostname: str, ip_address: str, record_type: str) -> bool:
         """更新或创建 DNS 记录。
@@ -99,59 +110,69 @@ class CloudflareClient:
         try:
             existing = await self.get_dns_record(hostname, record_type)
         except httpx.HTTPError as e:
-            logger.error("获取 DNS 记录时网络异常，跳过更新 {}：{}", hostname, e)
+            logger.error("获取 DNS 记录时网络异常，跳过更新 {}：{!r}", hostname, e)
             return False
-        try:
-            if existing:
-                # 更新现有记录
-                record_id = existing["id"]
-                url = f"{BASE_URL}/zones/{self.zone_id}/dns_records/{record_id}"
-                logger.info(
-                    "正在更新 {} 的 {} 记录为 {}",
+        for attempt in range(3):
+            try:
+                if existing:
+                    # 更新现有记录
+                    record_id = existing["id"]
+                    url = f"{BASE_URL}/zones/{self.zone_id}/dns_records/{record_id}"
+                    logger.info(
+                        "正在更新 {} 的 {} 记录为 {}",
+                        hostname,
+                        record_type,
+                        ip_address,
+                    )
+                    response = await self.client.put(url, headers=self.headers, json=payload)
+                else:
+                    # 创建新记录
+                    url = f"{BASE_URL}/zones/{self.zone_id}/dns_records"
+                    logger.info(
+                        "正在为 {} 创建 {} 记录，IP 为 {}",
+                        hostname,
+                        record_type,
+                        ip_address,
+                    )
+                    response = await self.client.post(url, headers=self.headers, json=payload)
+
+                response.raise_for_status()
+                data = response.json()
+
+                if data.get("success"):
+                    logger.info(
+                        "{} 的 {} 记录已成功更新为 {}",
+                        hostname,
+                        record_type,
+                        ip_address,
+                    )
+                    return True
+
+                logger.error(
+                    "更新 {} 的 DNS 记录失败：API 返回 success=false",
                     hostname,
-                    record_type,
-                    ip_address,
                 )
-                response = await self.client.put(url, headers=self.headers, json=payload)
-            else:
-                # 创建新记录
-                url = f"{BASE_URL}/zones/{self.zone_id}/dns_records"
-                logger.info(
-                    "正在为 {} 创建 {} 记录，IP 为 {}",
-                    hostname,
-                    record_type,
-                    ip_address,
+                return False
+
+            except httpx.HTTPStatusError as e:
+                logger.error(
+                    "更新 DNS 记录失败（HTTP {}）：{}",
+                    e.response.status_code,
+                    e.response.text,
                 )
-                response = await self.client.post(url, headers=self.headers, json=payload)
-
-            response.raise_for_status()
-            data = response.json()
-
-            if data.get("success"):
-                logger.info(
-                    "{} 的 {} 记录已成功更新为 {}",
-                    hostname,
-                    record_type,
-                    ip_address,
-                )
-                return True
-
-            logger.error(
-                "更新 {} 的 DNS 记录失败：API 返回 success=false",
-                hostname,
-            )
-            return False
-
-        except httpx.HTTPStatusError as e:
-            logger.error(
-                "更新 DNS 记录失败（HTTP {}）：{}",
-                e.response.status_code,
-                e.response.text,
-            )
-            return False
-        except httpx.HTTPError as e:
-            logger.error("更新 DNS 记录时网络异常：{}", e)
-            return False
+                return False
+            except httpx.HTTPError as e:
+                if attempt < 2:
+                    logger.warning(
+                        "更新 DNS 记录网络异常，1 秒后重试 ({}/3)：{!r}",
+                        attempt + 1,
+                        e,
+                    )
+                    await asyncio.sleep(1)
+                else:
+                    logger.error("更新 DNS 记录网络异常（最终失败）：{!r}", e)
+                    return False
+        return False
 
 
 def get_cloudflare_client(settings: Settings, client: httpx.AsyncClient) -> CloudflareClient:
